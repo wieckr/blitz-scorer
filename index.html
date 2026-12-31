@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f141d">
+  <meta name="description" content="Voice scorekeeper for Dutch Blitz: shout your scores and the app keeps the tally.">
+  <title>Blitz Scorer</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f141d'/%3E%3Cpath d='M36 6 14 36h14l-4 22 26-32H35z' fill='%23ffc93c'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app"></main>
+
+  <dialog id="pad" aria-labelledby="pad-name">
+    <h2 id="pad-name"></h2>
+    <div class="pad-screen">
+      <output id="pad-value"></output>
+      <span id="pad-total"></span>
+    </div>
+    <div class="keys">
+      <button data-pad="1">1</button><button data-pad="2">2</button><button data-pad="3">3</button>
+      <button data-pad="4">4</button><button data-pad="5">5</button><button data-pad="6">6</button>
+      <button data-pad="7">7</button><button data-pad="8">8</button><button data-pad="9">9</button>
+      <button data-pad="sign" aria-label="Plus or minus">±</button><button data-pad="0">0</button><button data-pad="back" aria-label="Delete">⌫</button>
+    </div>
+    <button id="pad-blitz" data-pad="blitz" aria-pressed="false">⚡ Blitz</button>
+    <div class="pair">
+      <button data-pad="clear">Clear</button>
+      <button class="primary" data-pad="done">Done</button>
+    </div>
+  </dialog>
+
+  <dialog id="assign"></dialog>
+  <dialog id="menu"></dialog>
+  <dialog id="history"></dialog>
+
+  <noscript>Blitz Scorer needs JavaScript turned on.</noscript>
+  <script src="parse.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
