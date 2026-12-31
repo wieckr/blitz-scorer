@@ -171,6 +171,7 @@
           <li>When the round ends, tap <b>Score round</b>.</li>
           <li>Everyone shouts a name and a score: “${esc(a)} six”, “${esc(b)} negative seven”. Add “blitz” if you blitzed.</li>
           <li>Check your tile. Shout again or tap it to fix the number.</li>
+          <li>Prefer typing? Tap <b>Enter scores by hand</b> for a list with a score box per player.</li>
           <li>Tap <b>Show standings</b>.</li>
         </ol>
         ${SR ? '' : '<p class="warn">This browser can’t listen. Open the page in Chrome or Safari for voice. Tapping and typing scores still work here.</p>'}
@@ -242,27 +243,63 @@
       <header class="top">
         <div>
           <h1>${d.fixing ? 'Fixing round' : 'Round'} ${n}</h1>
-          <p class="sub">Tap a tile to enter or fix a score</p>
+          <p class="sub" id="score-sub"></p>
         </div>
         <button class="ghost" data-act="leave-score">${d.fixing ? 'Cancel' : 'Standings'}</button>
       </header>
-      <section class="listen">
+      <section class="listen" id="listen">
         <button class="mic" id="mic" data-act="mic"></button>
         <p class="heard" id="heard" aria-live="polite"></p>
       </section>
       <section class="tiles" id="tiles"></section>
+      <ol class="entries" id="entries"></ol>
       <section class="unassigned" id="unassigned"></section>
-      <details class="typed">
-        <summary>Type scores instead</summary>
-        <form data-form="typed">
-          <input name="text" placeholder="${esc(a)} 6, ${esc(b)} -7 blitz" autocomplete="off" autocapitalize="off" aria-label="Typed scores">
-          <button>Add</button>
-        </form>
-      </details>
+      <button id="mode" data-act="toggle-manual"></button>
       <footer class="actions">
         <p class="status" id="status"></p>
         <button class="primary big" id="finish" data-act="finish">Show standings</button>
       </footer>`;
+    if (d.manual) renderEntries();
+    paintScore();
+  }
+
+  // The by-hand list: one row per player with a score box. Built once per visit
+  // so typing never loses focus; paintScore only refreshes the notes beside it.
+  function renderEntries() {
+    const d = S.draft;
+    $('#entries').innerHTML = S.players.map((p) => {
+      const e = d.scores[p.id];
+      return `
+        <li class="entry" style="--c:${colorOf(p)}" data-pid="${p.id}">
+          <div class="ewho">
+            <label class="ename" for="in-${p.id}">${esc(p.name)}</label>
+            <span class="enote"></span>
+          </div>
+          <button class="esign" data-act="entry-sign" aria-label="Plus or minus for ${esc(p.name)}">±</button>
+          <input class="escore" id="in-${p.id}" inputmode="numeric" maxlength="3" enterkeyhint="next" autocomplete="off" placeholder="–" value="${e ? e.v : ''}">
+          <button class="eblitz" data-act="entry-blitz" aria-pressed="${e && e.blitz ? 'true' : 'false'}" aria-label="Blitz for ${esc(p.name)}">Blitz</button>
+        </li>`;
+    }).join('');
+  }
+
+  // Reads one row of the by-hand list into the round.
+  function readEntry(row) {
+    const d = S.draft;
+    const input = $('.escore', row);
+    const raw = input.value.replace(/[\u2212\u2013]/g, '-');
+    const neg = raw.trim().startsWith('-');
+    const digits = raw.replace(/\D/g, '').slice(0, 2);
+    const clean = (neg ? '-' : '') + digits;
+    if (clean !== input.value) input.value = clean;
+    if (digits === '') delete d.scores[row.dataset.pid];
+    else {
+      d.scores[row.dataset.pid] = {
+        v: parseInt(digits, 10) * (neg ? -1 : 1) || 0,
+        blitz: $('.eblitz', row).getAttribute('aria-pressed') === 'true',
+        src: 'manual', flag: null, heard: null,
+      };
+    }
+    save();
     paintScore();
   }
 
@@ -285,6 +322,14 @@
     const need = missing();
     const quiet = mic.state === 'on' && Object.keys(d.scores).length > 0 && Date.now() - mic.lastHeard > QUIET_MS;
 
+    const manual = !!d.manual;
+    $('#score-sub').textContent = manual ? 'Type a score for each player' : 'Tap a tile to enter or fix a score';
+    $('#listen').hidden = manual;
+    $('#tiles').hidden = manual;
+    $('#entries').hidden = !manual;
+    $('#mode').textContent = manual ? '🎙 Back to voice' : '⌨ Enter scores by hand';
+    $('#mode').hidden = manual && !SR;
+
     const micBtn = $('#mic');
     micBtn.innerHTML = MIC_LABEL[mic.state];
     micBtn.className = 'mic ' + mic.state;
@@ -293,7 +338,15 @@
     const a = S.players[0].name, b = S.players[1].name;
     $('#heard').textContent = mic.text ? `Heard: “${mic.text}”` : `Say “${a} six” or “${b} negative seven blitz”`;
 
-    $('#tiles').innerHTML = S.players.map((p) => {
+    if (manual) {
+      document.querySelectorAll('#entries .entry').forEach((row) => {
+        const e = d.scores[row.dataset.pid];
+        const note = $('.enote', row);
+        note.textContent = e && e.flag ? e.flag : `Total ${plain(t[row.dataset.pid] + (e ? e.v : 0))}`;
+        note.classList.toggle('flag', !!(e && e.flag));
+        $('.escore', row).classList.toggle('neg', !!e && e.v < 0);
+      });
+    } else $('#tiles').innerHTML = S.players.map((p) => {
       const e = d.scores[p.id];
       const pv = e ? null : prov[p.id];
       const shown = e || pv;
@@ -470,14 +523,14 @@
   /* ---------- round flow ---------- */
 
   function startScoring() {
-    if (!S.draft) S.draft = { scores: {}, unassigned: [], fixing: false };
+    if (!S.draft) S.draft = { scores: {}, unassigned: [], fixing: false, manual: !SR };
     S.view = 'score';
     mic.text = '';
     carry = null;
     lastEntry = null;
     save();
     render();
-    if (!S.draft.fixing) startListening();
+    if (!S.draft.fixing && !S.draft.manual) startListening();
   }
 
   function fixLastRound() {
@@ -488,7 +541,7 @@
       const e = original.scores[p.id];
       if (e) scores[p.id] = { v: e.v, blitz: !!e.blitz, src: 'manual', flag: null, heard: null };
     }
-    S.draft = { scores, unassigned: [], fixing: true, original };
+    S.draft = { scores, unassigned: [], fixing: true, manual: true, original };
     S.view = 'score';
     mic.text = '';
     save();
@@ -670,6 +723,27 @@
       paintScore();
     },
     edit(el) { openPad(el.dataset.pid); },
+    'toggle-manual'() {
+      const d = S.draft;
+      d.manual = !d.manual;
+      if (d.manual) { stopListening(); renderEntries(); }
+      save();
+      paintScore();
+      if (d.manual) {
+        const first = [...document.querySelectorAll('.escore')].find((i) => i.value === '');
+        if (first) first.focus();
+      } else if (!d.fixing) startListening();
+    },
+    'entry-sign'(el) {
+      const row = el.closest('.entry'), input = $('.escore', row);
+      input.value = input.value.startsWith('-') ? input.value.slice(1) : '-' + input.value;
+      readEntry(row);
+      if (input.value === '-') input.focus(); // sign first, number next
+    },
+    'entry-blitz'(el) {
+      el.setAttribute('aria-pressed', String(el.getAttribute('aria-pressed') !== 'true'));
+      readEntry(el.closest('.entry'));
+    },
     assign(el) { openAssign(+el.dataset.idx); },
     'assign-to'(el) {
       const d = S.draft, u = d.unassigned[+el.dataset.idx], p = player(el.dataset.pid);
@@ -678,6 +752,7 @@
         learnAlias(p, u.heard);
         d.unassigned.splice(+el.dataset.idx, 1);
         save();
+        if (d.manual) renderEntries();
       }
       closeDialogs(); paintScore();
     },
@@ -709,15 +784,11 @@
       S.players.push({ id: 'p' + S.nextId++, name, aliases: [], color });
       save(); render();
       $('[data-form="add-player"] input').focus();
-    } else if (form.dataset.form === 'typed') {
-      const text = form.elements.text.value.trim();
-      if (!text || !S.draft) return;
-      carry = null;
-      hear([text]);
-      carry = null;
-      form.elements.text.value = '';
-      paintScore();
     }
+  });
+
+  document.addEventListener('input', (ev) => {
+    if (ev.target.classList.contains('escore') && S.draft) readEntry(ev.target.closest('.entry'));
   });
 
   document.addEventListener('change', (ev) => {
@@ -736,6 +807,13 @@
   });
 
   document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && ev.target.classList && ev.target.classList.contains('escore')) {
+      ev.preventDefault();
+      const boxes = [...document.querySelectorAll('.escore')];
+      const next = boxes[boxes.indexOf(ev.target) + 1];
+      if (next) { next.focus(); next.select(); } else ev.target.blur();
+      return;
+    }
     if (!$('#pad').open || ev.metaKey || ev.ctrlKey || ev.altKey) return;
     const k = /^\d$/.test(ev.key) ? ev.key
       : ev.key === '-' ? 'sign'

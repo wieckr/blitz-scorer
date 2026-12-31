@@ -15,6 +15,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
@@ -218,9 +219,35 @@ input {
 .unassigned p { flex-basis: 100%; color: var(--warn); font-size: .95rem; }
 .unassigned .chip { border-color: var(--warn); }
 
-.typed summary { padding: 8px 0; color: var(--muted); cursor: pointer; }
-.typed form { display: flex; gap: 8px; margin-top: 4px; }
-.typed input { flex: 1; min-width: 0; }
+#mode { width: 100%; color: var(--muted); }
+
+.entries { display: grid; gap: 8px; }
+.entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px 5rem auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-left: 6px solid var(--c);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.ewho { display: grid; min-width: 0; }
+.ename { font-size: 1.15rem; font-weight: 700; overflow-wrap: anywhere; }
+.enote { color: var(--muted); font-size: .85rem; }
+.enote.flag { color: var(--warn); }
+.esign { width: 44px; padding: 0; font-size: 1.25rem; }
+.escore {
+  width: 5rem;
+  padding: 4px;
+  text-align: center;
+  font-size: 1.5rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.escore::placeholder { color: var(--line); }
+.eblitz[aria-pressed="true"] { background: var(--accent); border-color: transparent; color: var(--accent-ink); font-weight: 700; }
 
 /* ---------- dialogs ---------- */
 
