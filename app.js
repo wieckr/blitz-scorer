@@ -24,7 +24,7 @@
   /* ---------- state ---------- */
 
   function blank() {
-    return { players: [], target: 75, rounds: [], draft: null, view: 'setup', started: false, nextId: 1 };
+    return { players: [], target: 75, rounds: [], draft: null, view: 'setup', started: false, nextId: 1, engine: 'device', micId: '' };
   }
   function load() {
     try {
@@ -39,6 +39,10 @@
 
   let S = load();
   const player = (id) => S.players.find((p) => p.id === id);
+  // Players still in the game. Someone who has left keeps their score but is no
+  // longer scored, ranked, or waited on.
+  const active = () => S.players.filter((p) => !p.out);
+  const sampleNames = () => { const n = active().map((p) => p.name); return [n[0] || 'Lindsey', n[1] || 'Rob']; };
 
   function totals(upTo) {
     const n = upTo === undefined ? S.rounds.length : upTo;
@@ -54,19 +58,21 @@
   }
   function ranks(t) {
     const r = {};
-    S.players.forEach((p) => { r[p.id] = 1 + S.players.filter((q) => t[q.id] > t[p.id]).length; });
+    const act = active();
+    S.players.forEach((p) => { r[p.id] = 1 + act.filter((q) => t[q.id] > t[p.id]).length; });
     return r;
   }
   function winner() {
-    if (!S.players.length || !S.rounds.length) return null;
+    const act = active();
+    if (!act.length || !S.rounds.length) return null;
     const t = totals();
-    const max = Math.max(...S.players.map((p) => t[p.id]));
+    const max = Math.max(...act.map((p) => t[p.id]));
     if (max < S.target) return null;
-    return { top: S.players.filter((p) => t[p.id] === max), score: max };
+    return { top: act.filter((p) => t[p.id] === max), score: max };
   }
   function missing() {
     const d = S.draft;
-    return d ? S.players.filter((p) => !d.scores[p.id]) : [];
+    return d ? active().filter((p) => !d.scores[p.id]) : [];
   }
 
   /* ---------- round highlights ---------- */
@@ -77,7 +83,8 @@
     const round = S.rounds[n - 1].scores;
     const now = totals(n), before = totals(n - 1);
     const rNow = ranks(now), rBefore = ranks(before);
-    const played = S.players.filter((p) => round[p.id]);
+    const act = active();
+    const played = act.filter((p) => round[p.id]);
     const out = [];
     if (!played.length) return out;
 
@@ -89,8 +96,8 @@
       out.push({ icon: '🔥', text: `Best round: ${listNames(played.filter((p) => round[p.id].v === best))} with ${signed(best)}` });
     }
 
-    const lead = S.players.filter((p) => rNow[p.id] === 1);
-    const leadBefore = S.players.filter((p) => rBefore[p.id] === 1);
+    const lead = act.filter((p) => rNow[p.id] === 1);
+    const leadBefore = act.filter((p) => rBefore[p.id] === 1);
     let newLeader = null;
     if (n > 1 && lead.length === 1 && !(leadBefore.length === 1 && leadBefore[0].id === lead[0].id)) {
       newLeader = lead[0];
@@ -100,7 +107,7 @@
 
     if (n > 1) {
       let climber = null, jump = 1;
-      for (const p of S.players) {
+      for (const p of act) {
         const d = rBefore[p.id] - rNow[p.id];
         if (d > jump && p !== newLeader) { climber = p; jump = d; }
       }
@@ -113,7 +120,7 @@
     }
 
     if (!winner()) {
-      const order = [...S.players].sort((a, b) => now[b.id] - now[a.id]);
+      const order = [...act].sort((a, b) => now[b.id] - now[a.id]);
       if (n > 1 && order.length > 1) {
         const gap = now[order[0].id] - now[order[1].id];
         if (gap === 0) out.push({ icon: '🤝', text: `${listNames(lead)} are tied for the lead` });
@@ -134,6 +141,8 @@
     if (S.view === 'setup') renderSetup();
     else if (S.view === 'score') renderScore();
     else renderBoard();
+    if (S.view !== 'setup' && useDevice()) L.preload(); // so it is ready by the end of the first round
+    paintVoice();
     window.scrollTo(0, 0);
   }
 
@@ -149,13 +158,15 @@
       <section class="card">
         <h2>Players</h2>
         <ul class="roster">${S.players.map((p) => `
-          <li style="--c:${colorOf(p)}">
+          <li style="--c:${colorOf(p)}"${p.out ? ' class="out"' : ''}>
             <span class="dot"></span>
             <input class="rename" data-pid="${p.id}" value="${esc(p.name)}" aria-label="Player name" maxlength="20" autocomplete="off">
+            ${S.started ? `<button class="chip" data-act="toggle-out" data-pid="${p.id}">${p.out ? 'Rejoin' : 'Leave game'}</button>` : ''}
             <button class="icon" data-act="remove-player" data-pid="${p.id}" aria-label="Remove ${esc(p.name)}">✕</button>
             ${p.aliases.length ? `<div class="aliases">Also heard as ${p.aliases.map((al) => `<button class="chip" data-act="remove-alias" data-pid="${p.id}" data-alias="${esc(al)}" aria-label="Forget ${esc(al)}">${esc(al)} ✕</button>`).join('')}</div>` : ''}
           </li>`).join('')}
         </ul>
+        ${S.started ? '<p class="sub note"><b>Leave game</b> keeps a player’s score in the standings and stops waiting on them each round. ✕ removes them and their scores.</p>' : ''}
         <form class="add" data-form="add-player">
           <input name="name" placeholder="Add a player" maxlength="20" autocomplete="off" enterkeyhint="done" aria-label="New player name">
           <button>Add</button>
@@ -174,7 +185,7 @@
           <li>Prefer typing? Tap <b>Enter scores by hand</b> for a list with a score box per player.</li>
           <li>Tap <b>Show standings</b>.</li>
         </ol>
-        ${SR ? '' : '<p class="warn">This browser can’t listen. Open the page in Chrome or Safari for voice. Tapping and typing scores still work here.</p>'}
+        ${canListen() ? '' : '<p class="warn">This browser can’t listen. Open the page in Chrome or Safari for voice. Tapping and typing scores still work here.</p>'}
       </section>
       <footer class="actions">
         ${canStart ? '' : '<p class="status">Add at least two players.</p>'}
@@ -187,7 +198,7 @@
     const t = totals(), r = ranks(t);
     const rPrev = n > 1 ? ranks(totals(n - 1)) : null;
     const last = n ? S.rounds[n - 1].scores : {};
-    const order = [...S.players].sort((x, y) => t[y.id] - t[x.id] || S.players.indexOf(x) - S.players.indexOf(y));
+    const order = [...S.players].sort((x, y) => (x.out ? 1 : 0) - (y.out ? 1 : 0) || t[y.id] - t[x.id] || S.players.indexOf(x) - S.players.indexOf(y));
     const win = winner();
     const scale = Math.max(S.target, ...S.players.map((p) => t[p.id]));
     const notes = highlights();
@@ -202,21 +213,22 @@
       <header class="top">
         <div>
           <h1>${n ? `After round ${n}` : 'Ready to play'}</h1>
-          <p class="sub">First to ${S.target} wins</p>
+          <p class="sub">First to ${S.target} wins<span id="voice"></span></p>
         </div>
         <button class="icon" data-act="menu" aria-label="Menu">☰</button>
       </header>
       ${banner}
       ${notes.length ? `<ul class="notes">${notes.map((h) => `<li><span aria-hidden="true">${h.icon}</span> ${esc(h.text)}</li>`).join('')}</ul>` : ''}
       <ol class="standings">${order.map((p) => {
-        const e = last[p.id];
-        const move = rPrev ? rPrev[p.id] - r[p.id] : 0;
-        const medal = n && r[p.id] <= 3 ? ` medal-${r[p.id]}` : '';
+        const e = p.out ? null : last[p.id];
+        const move = rPrev && !p.out ? rPrev[p.id] - r[p.id] : 0;
+        const medal = n && !p.out && r[p.id] <= 3 ? ` medal-${r[p.id]}` : '';
         return `
-        <li class="row${medal}" style="--c:${colorOf(p)}">
-          <span class="rank">${r[p.id]}</span>
+        <li class="row${medal}${p.out ? ' out' : ''}" style="--c:${colorOf(p)}">
+          <span class="rank">${p.out ? '–' : r[p.id]}</span>
           <span class="who">
             <span class="name">${esc(p.name)}</span>
+            ${p.out ? '<span class="badge left">Left</span>' : ''}
             ${e && e.blitz ? '<span class="badge">Blitz</span>' : ''}
             ${move > 0 ? `<span class="move up">▲${move}</span>` : move < 0 ? `<span class="move down">▼${-move}</span>` : ''}
           </span>
@@ -230,15 +242,26 @@
         ${over
           ? `<button class="primary big" data-act="new-game-now">New game</button>
              <div class="pair"><button data-act="score">Keep playing</button><button data-act="fix">Fix round ${n}</button></div>`
-          : `<button class="primary big" data-act="score">${inProgress ? `Continue scoring round ${n + 1}` : `🎙 Score round ${n + 1}`}</button>
+          : `<button class="primary big" data-act="score" ${active().length ? '' : 'disabled'}>${inProgress ? `Continue scoring round ${n + 1}` : `🎙 Score round ${n + 1}`}</button>
              ${n && !inProgress ? `<button data-act="fix">Fix round ${n}</button>` : ''}`}
       </footer>`;
+  }
+
+  // Says where the speech model is at, since the first download takes a while.
+  function paintVoice() {
+    const el = $('#voice');
+    if (!el) return;
+    const m = L.model;
+    el.textContent = !L.supported || S.engine === 'browser' ? ''
+      : m.state === 'loading' ? ` · Voice model downloading${m.pct ? ` ${m.pct}%` : ''}${m.mb ? ` of ${m.mb} MB` : ''}`
+      : m.state === 'ready' ? ' · Voice ready'
+      : m.state === 'failed' ? ' · Voice model unavailable' : '';
   }
 
   function renderScore() {
     const d = S.draft;
     const n = S.rounds.length + 1;
-    const a = S.players[0].name, b = S.players[1].name;
+    const [a, b] = sampleNames();
     app.innerHTML = `
       <header class="top">
         <div>
@@ -249,6 +272,7 @@
       </header>
       <section class="listen" id="listen">
         <button class="mic" id="mic" data-act="mic"></button>
+        <div class="meter" id="meter-wrap" hidden><i id="meter"></i></div>
         <p class="heard" id="heard" aria-live="polite"></p>
       </section>
       <section class="tiles" id="tiles"></section>
@@ -267,7 +291,7 @@
   // so typing never loses focus; paintScore only refreshes the notes beside it.
   function renderEntries() {
     const d = S.draft;
-    $('#entries').innerHTML = S.players.map((p) => {
+    $('#entries').innerHTML = active().map((p) => {
       const e = d.scores[p.id];
       return `
         <li class="entry" style="--c:${colorOf(p)}" data-pid="${p.id}">
@@ -312,7 +336,14 @@
     nomic: 'No microphone found. Tap to retry',
     offline: 'Voice needs an internet connection. Tap to retry',
     error: 'Voice stopped. Tap to retry',
+    nomodel: 'The voice model couldn’t load. Check the connection and reload, or enter scores by hand',
   };
+  function micLabel() {
+    if (mic.state === 'on' && useDevice() && L.model.state === 'loading') {
+      return `<span class="live"></span> Recording. Getting the voice model ready${L.model.pct ? ` (${L.model.pct}%)` : ''}…`;
+    }
+    return MIC_LABEL[mic.state];
+  }
 
   // Refreshes the parts of the scoring screen that change while people talk.
   function paintScore() {
@@ -320,7 +351,10 @@
     if (S.view !== 'score' || !d || !$('#tiles')) return;
     const t = totals();
     const need = missing();
-    const quiet = mic.state === 'on' && Object.keys(d.scores).length > 0 && Date.now() - mic.lastHeard > QUIET_MS;
+    const device = useDevice();
+    const working = device && L.model.state === 'ready' && L.working();
+    const lastSound = device ? Math.max(mic.lastHeard, L.lastSpeech) : mic.lastHeard;
+    const quiet = mic.state === 'on' && !working && Object.keys(d.scores).length > 0 && Date.now() - lastSound > QUIET_MS;
 
     const manual = !!d.manual;
     $('#score-sub').textContent = manual ? 'Type a score for each player' : 'Tap a tile to enter or fix a score';
@@ -328,15 +362,18 @@
     $('#tiles').hidden = manual;
     $('#entries').hidden = !manual;
     $('#mode').textContent = manual ? '🎙 Back to voice' : '⌨ Enter scores by hand';
-    $('#mode').hidden = manual && !SR;
+    $('#mode').hidden = manual && !canListen();
 
     const micBtn = $('#mic');
-    micBtn.innerHTML = MIC_LABEL[mic.state];
+    micBtn.innerHTML = micLabel();
     micBtn.className = 'mic ' + mic.state;
-    micBtn.disabled = mic.state === 'unsupported';
+    micBtn.disabled = mic.state === 'unsupported' || mic.state === 'nomodel';
+    $('#meter-wrap').hidden = !(mic.state === 'on' && useDevice());
 
-    const a = S.players[0].name, b = S.players[1].name;
-    $('#heard').textContent = mic.text ? `Heard: “${mic.text}”` : `Say “${a} six” or “${b} negative seven blitz”`;
+    const [a, b] = sampleNames();
+    $('#heard').textContent = working
+      ? (mic.text ? `Heard: “${mic.text}” · working on more…` : 'Working out what was said…')
+      : mic.text ? `Heard: “${mic.text}”` : `Say “${a} six” or “${b} negative seven blitz”`;
 
     if (manual) {
       document.querySelectorAll('#entries .entry').forEach((row) => {
@@ -346,7 +383,7 @@
         note.classList.toggle('flag', !!(e && e.flag));
         $('.escore', row).classList.toggle('neg', !!e && e.v < 0);
       });
-    } else $('#tiles').innerHTML = S.players.map((p) => {
+    } else $('#tiles').innerHTML = active().map((p) => {
       const e = d.scores[p.id];
       const pv = e ? null : prov[p.id];
       const shown = e || pv;
@@ -370,7 +407,7 @@
           <button class="chip" data-act="assign" data-idx="${i}">“${esc(u.heard)}” ${signed(u.value)}${u.blitz ? ' ⚡' : ''}</button>`).join('')
       : '';
 
-    const flagged = S.players.some((p) => d.scores[p.id] && d.scores[p.id].flag);
+    const flagged = active().some((p) => d.scores[p.id] && d.scores[p.id].flag);
     $('#status').textContent = need.length
       ? `Waiting on ${listNames(need)}`
       : flagged ? 'Everyone is in. Check the amber tiles.' : 'Everyone is in.';
@@ -379,17 +416,26 @@
 
   /* ---------- hearing scores ---------- */
 
+  // Two ways to listen. "device" records the table and runs a speech model in
+  // this browser (listen.js); it hears a group far better. "browser" is the
+  // browser's own recognition, kept as a fallback.
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const mic = { state: SR ? 'off' : 'unsupported', want: false, rec: null, startedAt: 0, quickEnds: 0, text: '', lastHeard: 0 };
+  const L = window.BlitzListen;
+  let deviceFailed = false;
+  const useDevice = () => L.supported && !deviceFailed && (S.engine !== 'browser' || !SR);
+  const canListen = () => useDevice() || !!SR;
+  const carryMs = () => (useDevice() ? 8000 : 3000); // clips arrive further apart than live phrases
+  const mic = { state: canListen() ? 'off' : 'unsupported', want: false, rec: null, startedAt: 0, quickEnds: 0, text: '', lastHeard: 0 };
   let prov = {};      // scores from speech that is still being recognised
   let carry = null;   // words heard after the last score, in case the number comes next
   let lastEntry = null;
 
   function carryText() {
-    return carry && Date.now() - carry.at < 3000 ? carry.words.join(' ') + ' ' : '';
+    return carry && Date.now() - carry.at < carryMs() ? carry.words.join(' ') + ' ' : '';
   }
 
   function startListening() {
+    if (useDevice()) { startDevice(); return; }
     if (!SR) return;
     mic.want = true;
     if (mic.rec) return;
@@ -426,9 +472,68 @@
     paintScore();
   }
 
+  function startDevice() {
+    mic.want = true;
+    if (L.active || mic.state === 'starting') return;
+    mic.state = 'starting';
+    paintScore();
+    const names = 'Dutch Blitz scores. ' + active().map((p) => p.name).join(', ') + '.';
+    L.start({ deviceId: S.micId, names }).then(() => {
+      if (!mic.want || S.view !== 'score') {
+        L.stop(); // paused or left while the microphone was opening
+        if (mic.state === 'starting') mic.state = 'off';
+      } else {
+        mic.state = 'on';
+        mic.lastHeard = Date.now();
+      }
+      paintScore();
+    }).catch((e) => {
+      const n = e && e.name;
+      mic.want = false;
+      mic.state = n === 'NotAllowedError' || n === 'SecurityError' ? 'blocked' : n === 'NotFoundError' ? 'nomic' : 'error';
+      paintScore();
+    });
+  }
+
+  L.on.text = (text) => {
+    if (S.view !== 'score' || !S.draft || S.draft.manual) return;
+    mic.lastHeard = Date.now();
+    prov = {};
+    hear([text]);
+    paintScore();
+  };
+  L.on.partial = (text) => {
+    // An early read of a clip still being recorded: show it, but don't record it yet.
+    if (S.view !== 'score' || !S.draft || S.draft.manual) return;
+    prov = {};
+    for (const en of P.parse(carryText() + text, active()).entries) {
+      if (en.player) prov[en.player.id] = { v: en.value, blitz: en.blitz };
+    }
+    mic.text = text;
+    paintScore();
+  };
+  L.on.level = (v) => {
+    const bar = $('#meter');
+    if (bar) bar.style.width = Math.round(v * 100) + '%';
+  };
+  L.on.change = () => {
+    if (L.model.state === 'failed' && !deviceFailed) {
+      // The speech model couldn't load. Carry on with the browser's recognition if it has one.
+      const wanted = mic.want;
+      deviceFailed = true;
+      if (L.active) L.stop();
+      mic.want = false;
+      mic.state = SR ? 'off' : 'nomodel';
+      if (wanted && SR && S.view === 'score') startListening();
+    }
+    if (S.view === 'score') paintScore();
+    else if (S.view === 'board') paintVoice();
+  };
+
   function stopListening() {
     mic.want = false;
     mic.quickEnds = 0;
+    if (L.active) L.stop();
     if (mic.rec) { try { mic.rec.stop(); } catch (e) { /* already stopped */ } }
     if (mic.state === 'on' || mic.state === 'starting') mic.state = 'off';
     prov = {};
@@ -452,7 +557,7 @@
     prov = {};
     if (interim) {
       mic.text = interim;
-      for (const en of P.parse(carryText() + interim, S.players).entries) {
+      for (const en of P.parse(carryText() + interim, active()).entries) {
         if (en.player) prov[en.player.id] = { v: en.value, blitz: en.blitz };
       }
     }
@@ -464,12 +569,18 @@
     const d = S.draft;
     if (!d) return;
     const prefix = carryText();
-    const res = P.pickBest(alts.map((x) => prefix + x), S.players);
+    const res = P.pickBest(alts.map((x) => prefix + x), active());
     mic.text = String(alts[0]).trim();
-    if (res.leadingBlitz && lastEntry && Date.now() - lastEntry.at < 5000 && d.scores[lastEntry.id]) {
+    if (res.leadingBlitz && lastEntry && Date.now() - lastEntry.at < carryMs() + 2000 && d.scores[lastEntry.id]) {
       d.scores[lastEntry.id].blitz = true;
     }
     res.entries.forEach(record);
+    const need = missing();
+    if (need.length === 1 && d.unassigned.length === 1) {
+      // One player left and one score nobody claimed: assume they go together, and say so.
+      const u = d.unassigned.pop();
+      d.scores[need[0].id] = { v: u.value, blitz: u.blitz, src: 'voice', flag: `Heard “${u.heard}”`, heard: null };
+    }
     carry = res.trailing.length ? { words: res.trailing.slice(-3), at: Date.now() } : null;
     save();
   }
@@ -523,7 +634,7 @@
   /* ---------- round flow ---------- */
 
   function startScoring() {
-    if (!S.draft) S.draft = { scores: {}, unassigned: [], fixing: false, manual: !SR };
+    if (!S.draft) S.draft = { scores: {}, unassigned: [], fixing: false, manual: !canListen() };
     S.view = 'score';
     mic.text = '';
     carry = null;
@@ -537,7 +648,7 @@
     if (!S.rounds.length) return;
     const original = S.rounds.pop();
     const scores = {};
-    for (const p of S.players) {
+    for (const p of active()) {
       const e = original.scores[p.id];
       if (e) scores[p.id] = { v: e.v, blitz: !!e.blitz, src: 'manual', flag: null, heard: null };
     }
@@ -562,7 +673,11 @@
     const d = S.draft;
     if (!d || missing().length) return;
     const scores = {};
-    for (const p of S.players) {
+    if (d.fixing) {
+      // Keep that round's scores for anyone who has since left the game.
+      for (const id in d.original.scores) if (player(id) && player(id).out) scores[id] = d.original.scores[id];
+    }
+    for (const p of active()) {
       const e = d.scores[p.id];
       scores[p.id] = { v: e.v, blitz: !!e.blitz };
       if (e.src === 'voice' && e.heard) learnAlias(p, e.heard); // the name was close and nobody corrected it
@@ -618,6 +733,13 @@
     else if (k === 'back') { pad.digits = pad.fresh ? '' : pad.digits.slice(0, -1); pad.fresh = false; }
     else if (k === 'clear') { pad.digits = ''; pad.neg = false; pad.blitz = false; pad.fresh = false; }
     else if (k === 'done') return padDone();
+    else if (k === 'out') {
+      const p = player(pad.pid);
+      if (p) { p.out = true; if (S.draft) delete S.draft.scores[p.id]; save(); }
+      $('#pad').close();
+      render();
+      return;
+    }
     else if (/^\d$/.test(k)) {
       // The first digit replaces the old score, sign included, unless ± was pressed first.
       if (pad.fresh) { pad.digits = ''; pad.fresh = false; if (!pad.signSet) pad.neg = false; }
@@ -645,7 +767,7 @@
     const u = S.draft.unassigned[idx];
     if (!u) return;
     const need = missing();
-    const rest = S.players.filter((p) => !need.includes(p));
+    const rest = active().filter((p) => !need.includes(p));
     const btn = (p) => `<button style="--c:${colorOf(p)}" data-act="assign-to" data-idx="${idx}" data-pid="${p.id}"><span class="dot"></span>${esc(p.name)}</button>`;
     $('#assign').innerHTML = `
       <h2>Who said “${esc(u.heard)}” ${signed(u.value)}?</h2>
@@ -666,8 +788,30 @@
            <button data-act="history">Round-by-round scores</button>
            <button data-act="players">Players and target</button>
            <button data-act="new-game">New game</button>
-           <button data-act="close">Close</button>
-         </div>`;
+         </div>
+         <div class="settings">
+           ${L.supported && SR ? `<label>Voice
+             <select id="engine">
+               <option value="device"${S.engine !== 'browser' ? ' selected' : ''}>On this device (best for groups)</option>
+               <option value="browser"${S.engine === 'browser' ? ' selected' : ''}>Browser’s own (needs internet)</option>
+             </select></label>` : ''}
+           ${L.supported ? `<label>Microphone
+             <select id="micpick"><option value="">System default</option></select></label>` : ''}
+         </div>
+         <div class="stack"><button data-act="close">Close</button></div>`;
+    if (!confirming && L.supported) {
+      L.microphones().then((list) => {
+        const pick = $('#micpick');
+        if (!pick) return;
+        list.forEach((m, i) => {
+          const o = document.createElement('option');
+          o.value = m.id;
+          o.textContent = m.label || `Microphone ${i + 1}`;
+          pick.appendChild(o);
+        });
+        pick.value = list.some((m) => m.id === S.micId) ? S.micId : '';
+      });
+    }
     if (!$('#menu').open) $('#menu').showModal();
   }
 
@@ -676,7 +820,7 @@
     $('#history').innerHTML = `
       <h2>Round-by-round scores</h2>
       ${S.rounds.length ? `<div class="scroll"><table>
-        <thead><tr><th></th>${S.players.map((p) => `<th style="--c:${colorOf(p)}">${esc(p.name)}</th>`).join('')}</tr></thead>
+        <thead><tr><th></th>${S.players.map((p) => `<th style="--c:${colorOf(p)}">${esc(p.name)}${p.out ? ' (left)' : ''}</th>`).join('')}</tr></thead>
         <tbody>${S.rounds.map((r, i) => `<tr><th>${i + 1}</th>${S.players.map((p) => {
           const e = r.scores[p.id];
           return `<td class="${e && e.v < 0 ? 'neg' : ''}">${e ? signed(e.v) + (e.blitz ? ' ⚡' : '') : ''}</td>`;
@@ -700,6 +844,13 @@
       const id = el.dataset.pid;
       S.players = S.players.filter((p) => p.id !== id);
       if (S.draft) delete S.draft.scores[id];
+      save(); render();
+    },
+    'toggle-out'(el) {
+      const p = player(el.dataset.pid);
+      if (!p) return;
+      p.out = !p.out;
+      if (p.out && S.draft) delete S.draft.scores[p.id];
       save(); render();
     },
     'remove-alias'(el) {
@@ -798,6 +949,20 @@
       const name = el.value.trim().replace(/\s+/g, ' ');
       if (p && name) p.name = name;
       save(); render();
+    } else if (el.id === 'engine') {
+      stopListening();
+      S.engine = el.value;
+      if (el.value === 'device') deviceFailed = L.model.state === 'failed';
+      mic.state = canListen() ? 'off' : 'unsupported';
+      save();
+      if (useDevice()) L.preload();
+      if (S.view === 'score') paintScore(); else paintVoice();
+    } else if (el.id === 'micpick') {
+      const listening = mic.want;
+      stopListening();
+      S.micId = el.value;
+      save();
+      if (listening && S.view === 'score') setTimeout(startListening, 200); else if (S.view === 'score') paintScore();
     } else if (el.id === 'target') {
       const v = parseInt(el.value, 10);
       S.target = v > 0 && v < 1000 ? v : 75;
